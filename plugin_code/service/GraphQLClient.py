@@ -26,15 +26,21 @@ from typing import Any, Dict, Optional
 import requests
 
 from ..exception.GraphQLException import GraphQLException
+from .KeycloakAuth import KeycloakAuth
 
 
 class GraphQLClient:
-    def __init__(self, endpoint_url: str, headers: Optional[Dict[str, str]] = None):
+    def __init__(
+        self,
+        endpoint_url: str,
+        headers: Optional[Dict[str, str]] = None,
+        auth: Optional[KeycloakAuth] = None
+    ):
         self.endpoint_url = endpoint_url
         self.headers = headers or {}
+        self.auth = auth
         self.session = requests.Session()
 
-        # TODO: keycloak authentication required
         self.session.headers.update({
             'Content-Type': 'application/json',
             **self.headers
@@ -46,10 +52,13 @@ class GraphQLClient:
             'variables': variables or {}
         }
 
+        request_headers = self.auth.get_auth_header() if self.auth else {}
+
         try:
             response = self.session.post(
                 self.endpoint_url,
                 json=payload,
+                headers=request_headers,
                 timeout=30
             )
             response.raise_for_status()
