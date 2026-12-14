@@ -22,7 +22,7 @@
 """
 import json
 import os.path
-import urllib
+import urllib.parse
 
 from qgis.core import (
     Qgis,
@@ -42,13 +42,23 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QCoreApplication, QSettings, Qt, QTranslator, QUrl, QTimer
 from qgis.PyQt.QtGui import QDesktopServices, QIcon, QPixmap
 from qgis.PyQt.QtNetwork import QNetworkRequest
-from qgis.PyQt.QtWidgets import QAction
+from qgis.PyQt.QtWidgets import QAction, QDialog
 
+from .exception.AuthenticationException import AuthenticationException
+from .exception.GraphQLException import GraphQLException
 from .models.Application import Application
 from .qgis_shogun_editor_dialog import QgisShogunEditorDialog
 from .service.Application import ApplicationService
 from .service.GraphQLClient import GraphQLClient
 from .service.LayerService import LayerService
+from .login_dialog import (
+    KeycloakConfig,
+    create_login_dialog,
+    default_keycloak_url,
+    load_keycloak_config,
+    normalize_keycloak_url,
+    save_keycloak_config
+)
 
 
 class QgisShogunEditor:
@@ -66,6 +76,7 @@ class QgisShogunEditor:
         self.layer_service = None
         self.app_service = None
         self.graphql_client = None
+        self.auth = None
         self.iface = iface
         # initialize plugin directory
         self.plugin_dir = os.path.dirname(__file__)
@@ -227,6 +238,9 @@ class QgisShogunEditor:
             self.dlg.entryUrl.setPlaceholderText('Please enter an URL')
 
             self.dlg.loadButton.clicked.connect(lambda: self.initialize_graphql_and_load_app_list())
+            self.dlg.logoutButton.clicked.connect(self.logout)
+            self.dlg.entryUrl.editingFinished.connect(self._load_keycloak_config)
+            self._load_keycloak_config()
 
             self.dlg.applicationsList.itemDoubleClicked.connect(self._handle_double_click)
 
@@ -378,7 +392,7 @@ class QgisShogunEditor:
         layerNames = layer_src_conf['layerNames']
         layer_url = layer_src_conf['url']
         if str(layer_url).startswith('/'):
-            layer_url = self.dlg.entryUrl.text() + layer_url
+            layer_url = self.get_shogun_base_url() + layer_url
 
         params = {
             'layers': layerNames,
@@ -407,7 +421,7 @@ class QgisShogunEditor:
         layerNames = layer_src_conf['layerNames']
         layer_url = layer_src_conf['url']
         if str(layer_url).startswith('/'):
-            layer_url = self.dlg.entryUrl.text() + layer_url
+            layer_url = self.get_shogun_base_url() + layer_url
 
         params = {
             'layers': layerNames,
@@ -437,7 +451,7 @@ class QgisShogunEditor:
         layerNames = layer_src_conf['layerNames']
         layer_url = layer_src_conf['url']
         if str(layer_url).startswith('/'):
-            layer_url = self.dlg.entryUrl.text() + layer_url
+            layer_url = self.get_shogun_base_url() + layer_url
 
         params = {
             'service': 'WFS',
@@ -517,26 +531,110 @@ class QgisShogunEditor:
                     layer_node.setCustomProperty('layer_group', root)
             return layer
 
-    def sanitize_shogun_url(self, shogun_url):
-        if shogun_url.endswith('/graphql'):
-            return shogun_url
-        elif shogun_url.endswith('/'):
-            shogun_url += 'graphql'
-            return shogun_url
+    def get_shogun_base_url(self):
+        """The entered SHOGun URL without a trailing /graphql or slash.
+
+        Users may enter either the SHOGun URL or its GraphQL endpoint.
+        """
+        url = self.dlg.entryUrl.text().strip().rstrip('/')
+        if url.endswith('/graphql'):
+            url = url[:-len('/graphql')]
+        return url
+
+    def _load_keycloak_config(self):
+        base_url = self.get_shogun_base_url()
+        config = load_keycloak_config(self.settings, base_url)
+        self.dlg.entryKeycloakUrl.setText(config.url)
+        self.dlg.entryKeycloakUrl.setPlaceholderText(default_keycloak_url(base_url) if base_url else '')
+        self.dlg.entryRealm.setText(config.realm)
+        self.dlg.entryClientId.setText(config.client_id)
+
+    def _read_keycloak_config(self, base_url):
+        """Keycloak settings from the dialog, completed by the stored values or defaults."""
+        stored = load_keycloak_config(self.settings, base_url)
+        url, realm_in_url = normalize_keycloak_url(self.dlg.entryKeycloakUrl.text())
+        if realm_in_url:
+            self.dlg.entryRealm.setText(realm_in_url)
+        self.dlg.entryKeycloakUrl.setText(url)
+        return KeycloakConfig(
+            url,
+            self.dlg.entryRealm.text().strip() or stored.realm,
+            self.dlg.entryClientId.text().strip() or stored.client_id
+        )
+
+    def ensure_logged_in(self):
+        """Shows the Keycloak login if there is no valid session for the entered SHOGun URL.
+
+        The login page is shown inside QGIS if QtWebEngine is available,
+        otherwise a simple user name/password dialog is used.
+
+        :returns: True if logged in afterwards.
+        """
+        base_url = self.get_shogun_base_url()
+        config = self._read_keycloak_config(base_url)
+        save_keycloak_config(self.settings, base_url, config)
+        keycloak_url = config.url or default_keycloak_url(base_url)
+
+        same_session = (
+            self.auth is not None
+            and self.auth.auth_base_url == keycloak_url
+            and self.auth.realm == config.realm
+            and self.auth.client_id == config.client_id
+        )
+        if same_session and self.auth.is_logged_in():
+            return True
+
+        login_dialog = create_login_dialog(
+            self.settings, keycloak_url, config.realm, config.client_id, parent=self.dlg
+        )
+        if login_dialog.exec_() != QDialog.Accepted:
+            return False
+
+        self.auth = login_dialog.auth
+        self._update_login_status()
+        return True
+
+    def logout(self):
+        if self.auth is not None:
+            self.auth.logout()
+        self.auth = None
+        self.graphql_client = None
+        self.app_service = None
+        self.layer_service = None
+        self.dlg.applicationsList.clear()
+        self._update_login_status()
+
+    def _update_login_status(self):
+        if self.auth is not None and self.auth.is_logged_in():
+            self.dlg.labelLoginStatus.setText(f'Angemeldet als <b>{self.auth.username}</b>')
+            self.dlg.logoutButton.setEnabled(True)
         else:
-            shogun_url += '/graphql'
-            return shogun_url
+            self.dlg.labelLoginStatus.setText('Nicht angemeldet')
+            self.dlg.logoutButton.setEnabled(False)
 
     def initialize_graphql_client(self):
-        sanitized_url = self.sanitize_shogun_url(self.dlg.entryUrl.text().strip())
-        self.graphql_client = GraphQLClient(sanitized_url)
+        self.graphql_client = GraphQLClient(f'{self.get_shogun_base_url()}/graphql', auth=self.auth)
         self.app_service = ApplicationService(self.graphql_client)
         self.layer_service = LayerService(self.graphql_client)
 
-    # Example usage in your code
     def initialize_graphql_and_load_app_list(self):
+        if not self.ensure_logged_in():
+            return
+
         self.initialize_graphql_client()
-        applications = self.app_service.get_all_applications_simple()
+        try:
+            applications = self.app_service.get_all_applications_simple()
+        except AuthenticationException as e:
+            self._update_login_status()
+            self.iface.messageBar().pushMessage('SHOGun', str(e), level=Qgis.Warning, duration=10)
+            return
+        except GraphQLException as e:
+            QgsMessageLog.logMessage(str(e), 'QgisShogunEditor', level=Qgis.Critical)
+            self.iface.messageBar().pushMessage(
+                'SHOGun', f'Applikationen konnten nicht geladen werden: {e}', level=Qgis.Critical, duration=10
+            )
+            return
+
         if applications is not None:
             self.dlg.applicationsList.clear()
             for app in applications:

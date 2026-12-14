@@ -14,13 +14,6 @@
    <string>Shogun-Qgis-Configurator</string>
   </property>
   <layout class="QGridLayout" name="gridLayout">
-   <item row="0" column="0" colspan="2">
-    <widget class="QLabel" name="labelLogo">
-     <property name="text">
-      <string>Logo</string>
-     </property>
-    </widget>
-   </item>
    <item row="1" column="0">
     <widget class="QLineEdit" name="entryUrl">
      <property name="placeholderText">
@@ -28,21 +21,70 @@
      </property>
     </widget>
    </item>
-   <item row="1" column="1">
+   <item row="2" column="0">
+    <widget class="QLabel" name="labelLoginStatus">
+     <property name="text">
+      <string>Nicht angemeldet</string>
+     </property>
+    </widget>
+   </item>
+   <item row="3" column="0" colspan="3">
+    <widget class="QgsCollapsibleGroupBox" name="keycloakSettingsBox">
+     <property name="title">
+      <string>Erweiterte Einstellungen für Anmeldung</string>
+     </property>
+     <property name="collapsed">
+      <bool>true</bool>
+     </property>
+     <property name="saveCollapsedState">
+      <bool>false</bool>
+     </property>
+     <layout class="QFormLayout" name="keycloakSettingsLayout">
+      <item row="0" column="0">
+       <widget class="QLabel" name="labelKeycloakUrl">
+        <property name="text">
+         <string>Keycloak-URL</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLineEdit" name="entryKeycloakUrl">
+        <property name="toolTip">
+         <string>Nur nötig, wenn Keycloak nicht unter {SHOGun-URL}/auth erreichbar ist, z. B. https://example.com/auth oder https://sso.example.com</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="labelRealm">
+        <property name="text">
+         <string>Realm</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QLineEdit" name="entryRealm"/>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="labelClientId">
+        <property name="text">
+         <string>Client-ID</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QLineEdit" name="entryClientId"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="1" column="2">
     <widget class="QPushButton" name="loadButton">
      <property name="text">
       <string>Load Shogun</string>
      </property>
     </widget>
    </item>
-   <item row="2" column="1">
-    <widget class="QLabel" name="labelSearchAnimation">
-     <property name="text">
-      <string>Begin search</string>
-     </property>
-    </widget>
-   </item>
-   <item row="3" column="0" colspan="2">
+   <item row="4" column="0" colspan="3">
     <widget class="QListWidget" name="applicationsList">
      <property name="minimumSize">
       <size>
@@ -52,8 +94,33 @@
      </property>
     </widget>
    </item>
+   <item row="0" column="0" colspan="3">
+    <widget class="QLabel" name="labelLogo">
+     <property name="text">
+      <string>Logo</string>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="2">
+    <widget class="QPushButton" name="logoutButton">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
+     <property name="text">
+      <string>Abmelden</string>
+     </property>
+    </widget>
+   </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>QgsCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>qgis.gui</header>
+   <container>1</container>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>
