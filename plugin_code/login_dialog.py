@@ -30,7 +30,7 @@ Login dialogs for authenticating against the Keycloak instance of a SHOGun insta
 Use create_login_dialog() to get the appropriate one.
 """
 import json
-from typing import Tuple
+from typing import NamedTuple, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from qgis.PyQt.QtCore import QUrl
@@ -62,16 +62,42 @@ DEFAULT_CLIENT_ID = 'shogun-qgis'
 REDIRECT_URI = 'http://127.0.0.1:7070/'
 
 
-def load_keycloak_config(settings, shogun_base_url: str) -> Tuple[str, str]:
-    """Realm and client ID stored for this SHOGun server, or the defaults."""
+class KeycloakConfig(NamedTuple):
+    url: str
+    realm: str
+    client_id: str
+
+
+def default_keycloak_url(shogun_base_url: str) -> str:
+    return f'{shogun_base_url}/auth'
+
+
+def normalize_keycloak_url(url: str) -> Tuple[str, Optional[str]]:
+    """Accepts the Keycloak base URL as well as a realm URL (.../realms/<realm>).
+
+    :returns: the base URL and the realm contained in the URL (or None).
+    """
+    url = url.strip().rstrip('/')
+    base, separator, rest = url.partition('/realms/')
+    if not separator:
+        return url, None
+    return base, rest.split('/')[0] or None
+
+
+def load_keycloak_config(settings, shogun_base_url: str) -> KeycloakConfig:
+    """Keycloak settings stored for this SHOGun server, or the defaults."""
     config = _load_server_configs(settings).get(shogun_base_url, {})
-    return config.get('realm') or DEFAULT_REALM, config.get('client_id') or DEFAULT_CLIENT_ID
+    return KeycloakConfig(
+        config.get('url') or '',
+        config.get('realm') or DEFAULT_REALM,
+        config.get('client_id') or DEFAULT_CLIENT_ID
+    )
 
 
-def save_keycloak_config(settings, shogun_base_url: str, realm: str, client_id: str) -> None:
-    """Stores realm and client ID for this SHOGun server."""
+def save_keycloak_config(settings, shogun_base_url: str, config: KeycloakConfig) -> None:
+    """Stores the Keycloak settings for this SHOGun server."""
     configs = _load_server_configs(settings)
-    configs[shogun_base_url] = {'realm': realm, 'client_id': client_id}
+    configs[shogun_base_url] = config._asdict()
     settings.setValue(f'{SETTINGS_PREFIX}/servers', json.dumps(configs))
 
 
@@ -83,12 +109,12 @@ def _load_server_configs(settings) -> dict:
     return configs if isinstance(configs, dict) else {}
 
 
-def create_login_dialog(settings, shogun_base_url: str, realm: str, client_id: str, parent=None) -> QDialog:
+def create_login_dialog(settings, keycloak_url: str, realm: str, client_id: str, parent=None) -> QDialog:
     """Returns the embedded Keycloak login if possible, otherwise the password dialog.
 
     After exec_() returned Accepted, the logged in KeycloakAuth is available as dialog.auth.
     """
-    auth = KeycloakAuth(f'{shogun_base_url}/auth', realm, client_id)
+    auth = KeycloakAuth(keycloak_url, realm, client_id)
     if WEB_ENGINE_AVAILABLE:
         return WebLoginDialog(auth, parent)
     return PasswordLoginDialog(settings, auth, parent)

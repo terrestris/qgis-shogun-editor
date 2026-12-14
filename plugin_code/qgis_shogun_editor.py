@@ -51,7 +51,14 @@ from .qgis_shogun_editor_dialog import QgisShogunEditorDialog
 from .service.Application import ApplicationService
 from .service.GraphQLClient import GraphQLClient
 from .service.LayerService import LayerService
-from .login_dialog import create_login_dialog, load_keycloak_config, save_keycloak_config
+from .login_dialog import (
+    KeycloakConfig,
+    create_login_dialog,
+    default_keycloak_url,
+    load_keycloak_config,
+    normalize_keycloak_url,
+    save_keycloak_config
+)
 
 
 class QgisShogunEditor:
@@ -535,9 +542,25 @@ class QgisShogunEditor:
         return url
 
     def _load_keycloak_config(self):
-        realm, client_id = load_keycloak_config(self.settings, self.get_shogun_base_url())
-        self.dlg.entryRealm.setText(realm)
-        self.dlg.entryClientId.setText(client_id)
+        base_url = self.get_shogun_base_url()
+        config = load_keycloak_config(self.settings, base_url)
+        self.dlg.entryKeycloakUrl.setText(config.url)
+        self.dlg.entryKeycloakUrl.setPlaceholderText(default_keycloak_url(base_url) if base_url else '')
+        self.dlg.entryRealm.setText(config.realm)
+        self.dlg.entryClientId.setText(config.client_id)
+
+    def _read_keycloak_config(self, base_url):
+        """Keycloak settings from the dialog, completed by the stored values or defaults."""
+        stored = load_keycloak_config(self.settings, base_url)
+        url, realm_in_url = normalize_keycloak_url(self.dlg.entryKeycloakUrl.text())
+        if realm_in_url:
+            self.dlg.entryRealm.setText(realm_in_url)
+        self.dlg.entryKeycloakUrl.setText(url)
+        return KeycloakConfig(
+            url,
+            self.dlg.entryRealm.text().strip() or stored.realm,
+            self.dlg.entryClientId.text().strip() or stored.client_id
+        )
 
     def ensure_logged_in(self):
         """Shows the Keycloak login if there is no valid session for the entered SHOGun URL.
@@ -548,21 +571,22 @@ class QgisShogunEditor:
         :returns: True if logged in afterwards.
         """
         base_url = self.get_shogun_base_url()
-        realm, client_id = load_keycloak_config(self.settings, base_url)
-        realm = self.dlg.entryRealm.text().strip() or realm
-        client_id = self.dlg.entryClientId.text().strip() or client_id
-        save_keycloak_config(self.settings, base_url, realm, client_id)
+        config = self._read_keycloak_config(base_url)
+        save_keycloak_config(self.settings, base_url, config)
+        keycloak_url = config.url or default_keycloak_url(base_url)
 
         same_session = (
             self.auth is not None
-            and self.auth.auth_base_url == f'{base_url}/auth'
-            and self.auth.realm == realm
-            and self.auth.client_id == client_id
+            and self.auth.auth_base_url == keycloak_url
+            and self.auth.realm == config.realm
+            and self.auth.client_id == config.client_id
         )
         if same_session and self.auth.is_logged_in():
             return True
 
-        login_dialog = create_login_dialog(self.settings, base_url, realm, client_id, parent=self.dlg)
+        login_dialog = create_login_dialog(
+            self.settings, keycloak_url, config.realm, config.client_id, parent=self.dlg
+        )
         if login_dialog.exec_() != QDialog.Accepted:
             return False
 
